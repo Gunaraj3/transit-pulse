@@ -1,0 +1,62 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+html,
+body,
+#root {
+  height: 100%;
+  margin: 0;
+}
+
+body {
+  font-family: ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
+  color: #e2e8f0;
+  -webkit-font-smoothing: antialiased;
+}
+
+/* Vehicle markers. Mapbox positions the outer element with a transform, so all
+   visual state (scale, glow) lives on the inner .vm-body element. */
+.vehicle-marker {
+  width: 36px;
+  height: 36px;
+  cursor: pointer;
+}
+
+.vehicle-marker .vm-body {
+  width: 100%;
+  height: 100%;
+  transition: transform 150ms ease, filter 150ms ease, opacity 150ms ease;
+  filter: drop-shadow(0 2px 4px rgba(0, 0, 0, 0.55));
+}
+
+.vehicle-marker .vm-ring {
+  fill: none;
+  stroke: transparent;
+  stroke-width: 2.5;
+}
+
+.vehicle-marker.is-selected .vm-body {
+  transform: scale(1.35);
+  filter: drop-shadow(0 0 8px rgba(255, 255, 255, 0.85));
+}
+
+.vehicle-marker.is-delayed .vm-ring {
+  stroke: #ef4444;
+  animation: vm-pulse 1.4s ease-in-out infinite;
+}
+
+.vehicle-marker.is-depot .vm-body {
+  opacity: 0.55;
+  filter: grayscale(1) drop-shadow(0 2px 4px rgba(0, 0, 0, 0.55));
+}
+
+@keyframes vm-pulse {
+  0%,
+  100% {
+    opacity: 1;
+  }
+  50% {
+    opacity: 0.25;
+  }
+}
