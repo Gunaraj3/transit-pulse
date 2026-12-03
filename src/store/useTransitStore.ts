@@ -12,6 +12,7 @@ import type {
 } from '../types/transit';
 import { advanceFleet, createMockFleet, createMockRoutes, SIM_TIME_SCALE } from '../services/mockTransitData';
 import { createPlaceholderRoute } from '../services/transitService';
+import { snapOffsetM } from '../utils/geo';
 import { computeMetrics, computeRouteCongestion, EMPTY_METRICS } from '../utils/metrics';
 
 interface TransitState {
@@ -31,7 +32,8 @@ interface TransitState {
 
   initSimulation: () => void;
   tick: (realDtSec: number) => void;
-  ingestTelemetry: (batch: Telemetry[]) => void;
+  setNetwork: (routes: TransitRoute[]) => void;
+  ingestTelemetry: (batch: Telemetry[], delays?: Map<string, number>) => void;
   selectVehicle: (id: string | null) => void;
   toggleRouteFilter: (routeId: string) => void;
   toggleStatusFilter: (status: VehicleStatus) => void;
@@ -79,27 +81,37 @@ export const useTransitStore = create<TransitState>()((set, get) => ({
     set({ vehicles, simTimeSec, ...derive(vehicles, s.routes) });
   },
 
-  ingestTelemetry: (batch) => {
+  setNetwork: (routes) => set({ dataSource: 'gtfs-rt', routes, vehicles: [], ...derive([], routes) }),
+
+  ingestTelemetry: (batch, delays) => {
     const s = get();
     const fresh = s.dataSource !== 'gtfs-rt';
     const routes = fresh ? [] : [...s.routes];
-    const previous = new Map((fresh ? [] : s.vehicles).map((v) => [v.id, v]));
+    const byId = new Map(routes.map((r) => [r.id, r]));
 
     const vehicles: Vehicle[] = batch.map((t) => {
-      if (!routes.some((r) => r.id === t.routeId)) routes.push(createPlaceholderRoute(t.routeId));
-      const prev = previous.get(t.vehicleId);
+      let route = byId.get(t.routeId);
+      if (!route) {
+        route = createPlaceholderRoute(t.routeId);
+        routes.push(route);
+        byId.set(route.id, route);
+      }
+      const hasShape = route.path.length > 1;
+      const offsetM = hasShape ? snapOffsetM(route.path, route.cumulativeM, t.position) : 0;
+      const next = hasShape ? route.stops.find((st) => st.offsetM > offsetM + 20) : undefined;
+      const delaySec = (t.tripId && delays?.get(t.tripId)) || 0;
       return {
         id: t.vehicleId,
         label: `Vehicle ${t.vehicleId}`,
         routeId: t.routeId,
-        type: 'bus',
+        type: route.type,
         position: t.position,
         headingDeg: t.headingDeg,
         speedKmh: t.speedKmh,
-        status: prev?.status ?? 'active',
-        delaySec: prev?.delaySec ?? 0,
-        nextStopName: null,
-        offsetM: 0,
+        status: delaySec > 180 ? 'delayed' : 'active',
+        delaySec,
+        nextStopName: next?.name ?? null,
+        offsetM,
         direction: 1,
         updatedAt: t.timestamp,
       };

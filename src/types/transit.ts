@@ -40,6 +40,8 @@ export interface Telemetry {
   position: LngLat;
   headingDeg: number;
   speedKmh: number;
+  /** GTFS trip id, used to join TripUpdates delays (live feeds only). */
+  tripId?: string;
 }
 
 export interface Vehicle {

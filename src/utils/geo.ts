@@ -98,3 +98,18 @@ export function smoothPath(points: LngLat[], segmentsPerLeg = 12): LngLat[] {
   out.push(points[last] as LngLat);
   return out;
 }
+
+/** Along-path offset (metres) of the vertex nearest to `point`. Good enough for dense shapes. */
+export function snapOffsetM(path: LngLat[], cumulativeM: number[], point: LngLat): number {
+  let bestI = 0;
+  let best = Infinity;
+  const cos = Math.cos(toRad(point[1]));
+  for (let i = 0; i < path.length; i++) {
+    const p = path[i] as LngLat;
+    const dx = (p[0] - point[0]) * cos;
+    const dy = p[1] - point[1];
+    const d = dx * dx + dy * dy;
+    if (d < best) { best = d; bestI = i; }
+  }
+  return cumulativeM[bestI] ?? 0;
+}

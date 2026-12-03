@@ -8,7 +8,7 @@ import { SIM_TICK_MS } from '../../services/mockTransitData';
 import { routesToGeoJSON, stopsToGeoJSON } from '../../services/geojson';
 import { readFeedConfig } from '../../services/transitService';
 import { useTransitStore } from '../../store/useTransitStore';
-import type { LngLat } from '../../types/transit';
+import type { DataSource, LngLat, TransitRoute } from '../../types/transit';
 import { filterVehicles } from '../../utils/format';
 import { lerpLngLat } from '../../utils/geo';
 import { createVehicleMarkerView, type VehicleMarkerView } from './VehicleMarker';
@@ -47,10 +47,30 @@ interface MarkerEntry {
 const positionAt = (e: MarkerEntry, now: number): LngLat =>
   lerpLngLat(e.from, e.to, Math.min(1, Math.max(0, (now - e.startMs) / e.durationMs)));
 
+function routesBounds(routes: TransitRoute[]): [LngLat, LngLat] | null {
+  let minLng = Infinity;
+  let minLat = Infinity;
+  let maxLng = -Infinity;
+  let maxLat = -Infinity;
+
+  for (const r of routes) {
+    const pts = r.path.length > 0 ? r.path : r.stops.map((s) => s.position);
+    for (const [lng, lat] of pts) {
+      if (lng < minLng) minLng = lng;
+      if (lat < minLat) minLat = lat;
+      if (lng > maxLng) maxLng = lng;
+      if (lat > maxLat) maxLat = lat;
+    }
+  }
+
+  return minLng === Infinity ? null : [[minLng, minLat], [maxLng, maxLat]];
+}
+
 export function TransitMap() {
   const containerRef = useRef<HTMLDivElement>(null);
   const mapRef = useRef<mapboxgl.Map | null>(null);
   const markersRef = useRef(new Map<string, MarkerEntry>());
+  const fittedSourceRef = useRef<DataSource | null>(null);
   const [mapReady, setMapReady] = useState(false);
   const [mapError, setMapError] = useState<string | null>(null);
 
@@ -157,6 +177,7 @@ export function TransitMap() {
       markers.clear();
       map.remove();
       mapRef.current = null;
+      fittedSourceRef.current = null;
       setMapReady(false);
     };
   }, []);
@@ -168,6 +189,17 @@ export function TransitMap() {
     (map.getSource('routes') as mapboxgl.GeoJSONSource | undefined)?.setData(routesToGeoJSON(routes));
     (map.getSource('stops') as mapboxgl.GeoJSONSource | undefined)?.setData(stopsToGeoJSON(routes));
   }, [mapReady, routes]);
+
+  // --- Fit map to loaded network whenever the data source changes ----------------------------
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!mapReady || !map || fittedSourceRef.current === dataSource) return;
+    const bounds = routesBounds(routes);
+    if (!bounds) return;
+    const isInitial = fittedSourceRef.current === null;
+    fittedSourceRef.current = dataSource;
+    map.fitBounds(bounds, { padding: 60, maxZoom: 13, duration: isInitial ? 0 : 800 });
+  }, [mapReady, dataSource, routes]);
 
   // --- Route filtering + selection highlight ------------------------------------------------
   useEffect(() => {

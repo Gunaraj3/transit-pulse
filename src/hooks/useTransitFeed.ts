@@ -1,61 +1,76 @@
 import { useEffect } from 'react';
 import { SIM_TICK_MS } from '../services/mockTransitData';
-import { fetchGtfsRtSnapshot, readFeedConfig } from '../services/transitService';
+import { fetchNetwork, fetchTripDelays, fetchVehiclePositions, readFeedConfig } from '../services/transitService';
 import { useTransitStore } from '../store/useTransitStore';
 
 const MAX_FAILURES_BEFORE_FALLBACK = 3;
 
 /**
- * Owns all data ingestion:
- *  - a fixed-rate simulation heartbeat (no-op unless in simulation mode and playing)
- *  - optional GTFS-RT polling that swaps in live data and falls back to the simulator on failure
+ * Drives the store. With VITE_LIVE_API set it loads the static network once, then polls GTFS-Realtime
+ * (vehicles + trip delays). If live data cannot be loaded it falls back to the simulator.
  */
 export function useTransitFeed(): void {
   useEffect(() => {
-    useTransitStore.getState().initSimulation();
-  }, []);
+    const store = useTransitStore.getState();
+    store.initSimulation();
 
-  useEffect(() => {
     let last = performance.now();
-    const id = window.setInterval(() => {
+    const simTimer = window.setInterval(() => {
       const now = performance.now();
-      const dt = (now - last) / 1000;
+      useTransitStore.getState().tick((now - last) / 1000);
       last = now;
-      useTransitStore.getState().tick(dt);
     }, SIM_TICK_MS);
-    return () => window.clearInterval(id);
-  }, []);
 
-  useEffect(() => {
-    const { gtfsRtUrl, pollMs } = readFeedConfig();
-    if (!gtfsRtUrl) return;
-
+    const { liveApi, pollMs } = readFeedConfig();
     const controller = new AbortController();
+    let pollTimer: number | undefined;
     let failures = 0;
+    let stopped = false;
 
     const poll = async (): Promise<void> => {
-      const store = useTransitStore.getState();
-      if (!store.isPlaying && store.dataSource === 'gtfs-rt') return;
-      try {
-        const batch = await fetchGtfsRtSnapshot(gtfsRtUrl, controller.signal);
-        failures = 0;
-        useTransitStore.getState().ingestTelemetry(batch);
-      } catch (error) {
-        if (controller.signal.aborted) return;
-        failures += 1;
-        console.warn('[TransitPulse] GTFS-RT poll failed:', error);
-        const current = useTransitStore.getState();
-        if (current.dataSource === 'gtfs-rt' && failures >= MAX_FAILURES_BEFORE_FALLBACK) {
-          current.initSimulation();
+      if (stopped) return;
+      if (useTransitStore.getState().isPlaying && liveApi) {
+        try {
+          const [vehicles, delays] = await Promise.all([
+            fetchVehiclePositions(liveApi, controller.signal),
+            fetchTripDelays(liveApi, controller.signal).catch(() => undefined),
+          ]);
+          useTransitStore.getState().ingestTelemetry(vehicles, delays);
+          failures = 0;
+        } catch (err) {
+          if (controller.signal.aborted) return;
+          failures += 1;
+          console.warn('[TransitPulse] live poll failed', err);
+          if (failures >= MAX_FAILURES_BEFORE_FALLBACK && useTransitStore.getState().dataSource === 'gtfs-rt') {
+            useTransitStore.getState().initSimulation();
+            stopped = true; // live feed is down: stay on the simulator
+            return;
+          }
         }
       }
+      if (!stopped) pollTimer = window.setTimeout(() => void poll(), pollMs);
     };
 
-    void poll();
-    const id = window.setInterval(() => void poll(), pollMs);
+    if (liveApi) {
+      void (async () => {
+        try {
+          const routes = await fetchNetwork(liveApi, controller.signal);
+          if (stopped) return;
+          useTransitStore.getState().setNetwork(routes);
+        } catch (err) {
+          if (controller.signal.aborted) return;
+          console.warn('[TransitPulse] static network unavailable, staying on simulation', err);
+          return;
+        }
+        void poll();
+      })();
+    }
+
     return () => {
+      stopped = true;
       controller.abort();
-      window.clearInterval(id);
+      window.clearInterval(simTimer);
+      if (pollTimer) window.clearTimeout(pollTimer);
     };
   }, []);
 }

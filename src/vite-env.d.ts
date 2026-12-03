@@ -2,7 +2,7 @@
 
 interface ImportMetaEnv {
   readonly VITE_MAPBOX_TOKEN?: string;
-  readonly VITE_GTFS_RT_URL?: string;
+  readonly VITE_LIVE_API?: string;
   readonly VITE_GTFS_RT_POLL_MS?: string;
 }
 
